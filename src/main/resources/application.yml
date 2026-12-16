@@ -1,0 +1,23 @@
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+    log-startup-info: false
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss} %-5level %msg%n"
+
+checker:
+  # 작업 폴더 — 아래에 input/ reference/ stage1-flatten/ stage2-filter/ stage3-pdf/ result/ 가 생긴다
+  work-dir: ./work
+  # 근거문서를 읽지 않을 시트
+  exclude-sheets:
+    - 요약
+  convert:
+    soffice-path: soffice
+    rhwp-path: rhwp
+    timeout-seconds: 300
+    max-concurrent: 2
+    # false 면 이미 만든 PDF 는 건너뛴다(중간에 끊겨도 이어서 돌릴 수 있게)
+    overwrite: false
