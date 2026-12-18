@@ -10,11 +10,12 @@ import java.util.List;
 public record CheckerProperties(
         @DefaultValue("./work") Path workDir,
         @DefaultValue("요약") List<String> excludeSheets,
+        @DefaultValue("false") boolean textReference,
         @DefaultValue Convert convert) {
 
     /** 변환기 경로·시간 제한은 각 변환기가 직접 읽는다 */
     public record Convert(
-            @DefaultValue("2") int maxConcurrent,
+            @DefaultValue("4") int maxConcurrent,
             @DefaultValue("false") boolean overwrite) {
     }
 

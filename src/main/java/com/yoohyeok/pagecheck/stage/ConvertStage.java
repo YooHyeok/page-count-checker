@@ -23,7 +23,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 3단계: 고른 파일을 PDF 로 바꾼다. 한글은 rhwp, MS Office 는 LibreOffice 를 쓴다.
+ * 3단계: 고른 파일을 PDF 로 바꾼다. 한글은 rhwp, MS Office 는 LibreOffice 를 쓰고, PDF 는 그대로 복사한다.
  * 문서 한 건의 실패는 목록에 남기고 다음으로 넘어간다.
  */
 @Component
@@ -59,15 +59,14 @@ public class ConvertStage {
             log.warn("작업 폴더 경로가 길어({}자) MS Office 문서 변환이 실패할 수 있습니다. 프로젝트를 더 짧은 경로로 옮기세요", pathLength);
         }
 
+        int threads = Math.max(1, properties.convert().maxConcurrent());
+        long started = System.nanoTime();
         List<Future<Result>> futures = new ArrayList<>();
-        try (ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, properties.convert().maxConcurrent()))) {
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
             for (Map.Entry<String, List<Path>> entry : filtered.entrySet()) {
                 String extension = entry.getKey();
-                if (extension.equals(PDF)) {
-                    continue;
-                }
                 PdfConverter converter = converterFor(extension);
-                if (converter == null) {
+                if (converter == null && !extension.equals(PDF)) {
                     log.warn("변환할 수 없는 형식이라 건너뜁니다: .{} {}개", extension, entry.getValue().size());
                     continue;
                 }
@@ -75,8 +74,9 @@ public class ConvertStage {
                     futures.add(pool.submit(() -> convertOne(converter, extension, source, runId)));
                 }
             }
-            log.info("변환 대상 {}개", futures.size());
+            log.info("변환 대상 {}개, 동시에 {}개씩", futures.size(), threads);
         }
+        log.info("전체 소요시간 {}초", secondsSince(started));
         writeResults(futures, runId);
     }
 
@@ -108,22 +108,28 @@ public class ConvertStage {
             if (!properties.convert().overwrite() && isUpToDate(source, target)) {
                 return new Result(extension, filename, "기존 PDF 사용", 0, "");
             }
-            // 지우지 않고 남긴다 — 실패한 문서의 convert.log 를 볼 수 있다. stage3Clean 이 함께 지운다
-            Path workDir = createWorkDir();
-            Path copy = Files.copy(source, workDir.resolve("source." + extension));
-            Path pdf = converter.convert(copy, workDir);
+            boolean alreadyPdf = extension.equals(PDF);
+            Path pdf = alreadyPdf ? source : convertInWorkDir(converter, extension, source);
             keepPrevious(target, extension, runId);
             Files.createDirectories(target.getParent());
             Files.copy(pdf, target);
             // 원본의 수정일을 찍어 둔다 — 원본이 다른 파일로 바뀌면 다시 변환할 수 있게
             Files.setLastModifiedTime(target, Files.getLastModifiedTime(source));
             double seconds = secondsSince(started);
-            log.info("변환 성공: .{} {} ({}초)", extension, filename, seconds);
-            return new Result(extension, filename, "성공", seconds, "");
+            String status = alreadyPdf ? "복사" : "성공";
+            log.info("변환 {}: .{} {} ({}초)", status, extension, filename, seconds);
+            return new Result(extension, filename, status, seconds, "");
         } catch (PdfConvertException | IOException e) {
             log.warn("변환 실패: .{} {} — {}", extension, filename, e.getMessage());
             return new Result(extension, filename, "실패", secondsSince(started), String.valueOf(e.getMessage()));
         }
+    }
+
+    /** 작업 폴더는 지우지 않고 남긴다 — 실패한 문서의 convert.log 를 볼 수 있다. stage3Clean 이 함께 지운다 */
+    private Path convertInWorkDir(PdfConverter converter, String extension, Path source) throws IOException {
+        Path workDir = createWorkDir();
+        Path copy = Files.copy(source, workDir.resolve("source." + extension));
+        return converter.convert(copy, workDir);
     }
 
     /** 2단계 파일에 대응하는 PDF 경로 */

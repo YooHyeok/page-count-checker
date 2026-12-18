@@ -47,7 +47,8 @@ public final class PageCountWorkbook {
         try (XSSFWorkbook workbook = report.workbook) {
             Sheet summary = workbook.createSheet(SUMMARY);
             rowsByExtension.forEach(report::addExtensionSheet);
-            report.fillSummary(summary, List.copyOf(rowsByExtension.keySet()));
+            // 원본이 PDF 면 변환한 것이 아니라 일치율 집계에서 뺀다
+            report.fillSummary(summary, rowsByExtension.keySet().stream().filter(e -> !e.equals("pdf")).toList());
             // 미리보기처럼 다시 계산하지 않는 프로그램에서도 값이 보이게 결과를 함께 저장한다
             workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
             workbook.setForceFormulaRecalculation(true);
@@ -109,6 +110,11 @@ public final class PageCountWorkbook {
             fillRates(row, excelRow);
             cell(row, 7, decimal).setCellFormula(reference + "L1");
         }
+        setWidths(sheet, 8, 14, 16, 12, 12, 12, 12, 20);
+        sheet.createFreezePane(0, 1);
+        if (extensions.isEmpty()) {
+            return;
+        }
         int last = extensions.size() + 1;
         Row total = sheet.createRow(last);
         cell(total, 0, header);
@@ -120,8 +126,6 @@ public final class PageCountWorkbook {
         // 확장자별 평균을 다시 평균 내지 않고 불일치 건수로 가중한다
         cell(total, 7, decimal).setCellFormula("IF(E" + (last + 1) + "=0,0,SUMPRODUCT(E2:E" + last + ",H2:H" + last
                 + ")/E" + (last + 1) + ")");
-        setWidths(sheet, 8, 14, 16, 12, 12, 12, 12, 20);
-        sheet.createFreezePane(0, 1);
     }
 
     private void fillRates(Row row, int excelRow) {

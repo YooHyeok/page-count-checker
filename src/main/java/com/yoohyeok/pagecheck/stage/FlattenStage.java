@@ -57,6 +57,9 @@ public class FlattenStage {
             list.addSheet("평탄화", List.of("확장자", "저장된 파일명", "원본 경로", "수정일(UTC)", "크기(byte)"), rows);
             list.save(output.resolve("_평탄화목록.xlsx"));
         }
+        // 한 줄에 파일명 하나. 같은 이름은 한 번만 적는다
+        Files.write(output.resolve("_파일명목록.txt"),
+                sources.stream().map(source -> source.getFileName().toString()).distinct().sorted().toList());
         log.info("[1/4 flatten] 완료: 총 {}개 {}", sources.size(), counts);
     }
 

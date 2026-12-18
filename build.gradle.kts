@@ -50,9 +50,11 @@ tasks.test {
  *
  * -PworkDir=경로   작업 폴더를 바꾼다(기본: 프로젝트의 work)
  * -PtoolsDir=경로  변환 프로그램 폴더를 바꾼다(기본: 프로젝트의 tools)
+ * -Pthreads=개수   3단계에서 동시에 변환할 문서 수(기본: gradle.properties 의 threads)
  */
 val workDir = file(providers.gradleProperty("workDir").getOrElse("work"))
 val toolsDir = file(providers.gradleProperty("toolsDir").getOrElse("tools"))
+val threads = providers.gradleProperty("threads").getOrElse("4")
 val soffice = toolsDir.resolve("libreoffice/program/soffice.com")
 val rhwp = toolsDir.resolve("rhwp/rhwp.exe")
 
@@ -142,10 +144,17 @@ fun registerClean(name: String, folders: List<String>, groupName: String, summar
 
 val stage1Flatten = registerStage("stage1Flatten", "flatten", group1, "input 의 모든 파일을 확장자별 폴더로 모은다")
 val stage2Filter = registerStage("stage2Filter", "filter", group2, "근거문서와 이름이 같은 파일만 고른다")
+val stage2FilterText = registerStage("stage2FilterText", "filter", group2, "엑셀 대신 reference 의 텍스트 파일(한 줄에 제목 하나)로 고른다")
+stage2FilterText.configure {
+    args("--checker.text-reference=true")
+    mustRunAfter(stage1Flatten)
+}
 val stage3Convert = registerStage("stage3Convert", "convert", group3, "고른 파일을 PDF 로 바꾼다")
 stage3Convert.configure {
-    args("--checker.convert.soffice-path=$soffice", "--checker.convert.rhwp-path=$rhwp")
+    args("--checker.convert.soffice-path=$soffice", "--checker.convert.rhwp-path=$rhwp",
+        "--checker.convert.max-concurrent=$threads")
     doFirst {
+        check((threads.toIntOrNull() ?: 0) >= 1) { "threads 는 1 이상의 숫자여야 합니다: $threads" }
         check(soffice.isFile && rhwp.isFile) { "변환 프로그램이 없습니다. 먼저 setupTools 를 실행하세요: $toolsDir" }
     }
 }
@@ -160,7 +169,8 @@ val cleans = listOf(stage1Clean, stage2Clean, stage3Clean, stage4Clean)
 
 // 순서만 정한다 — 한 단계를 따로 실행할 때 앞 단계까지 끌려 오지 않는다
 stages.zipWithNext { before, after -> after.configure { mustRunAfter(before) } }
-stages.forEach { stage -> stage.configure { mustRunAfter(cleans) } }
+stage3Convert.configure { mustRunAfter(stage2FilterText) }
+(stages + stage2FilterText).forEach { stage -> stage.configure { mustRunAfter(cleans) } }
 
 tasks.register("runAll") {
     group = groupAll
@@ -178,4 +188,37 @@ tasks.register("cleanStagesAndResult") {
     group = groupAll
     description = "1~3단계 결과 폴더와 결과 엑셀까지 모두 지운다"
     dependsOn(cleans)
+}
+
+/**
+ * 윈도우 알림창을 띄우고 확인을 누를 때까지 기다린다.
+ * 본문은 환경변수로 넘긴다 — 명령줄 인자로 주면 따옴표·줄바꿈에서 깨진다.
+ * 창을 띄우지 못해도 빌드는 실패시키지 않는다.
+ */
+fun alertBox(title: String, message: String) {
+    try {
+        val script = "Add-Type -AssemblyName System.Windows.Forms; " +
+            "[System.Windows.Forms.MessageBox]::Show(\$env:ALERT_MESSAGE, \$env:ALERT_TITLE, 'OK', 'Information', " +
+            "'Button1', 'ServiceNotification') | Out-Null"
+        val builder = ProcessBuilder("powershell", "-NoProfile", "-STA", "-Command", script)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        builder.environment()["ALERT_TITLE"] = title
+        builder.environment()["ALERT_MESSAGE"] = message
+        builder.start().waitFor()
+    } catch (e: java.io.IOException) {
+        logger.lifecycle("(알림창을 띄우지 못했습니다: ${e.message})")
+    }
+}
+
+// 직접 실행한 태스크만 알린다 — runAll 같은 묶음은 안의 단계마다 뜨지 않고 끝에 한 번만 뜬다
+(listOf("setupTools", "stage2FilterText", "runAll", "cleanStages", "cleanStagesAndResult")
+    + stages.map { it.name } + cleans.map { it.name }).forEach { taskName ->
+    tasks.named(taskName) {
+        doLast {
+            if (gradle.startParameter.taskNames.any { it.substringAfterLast(':') == name }) {
+                alertBox("IntelliJ Gradle Task: $group > $name", "$name 작업이 완료되었습니다.")
+            }
+        }
+    }
 }

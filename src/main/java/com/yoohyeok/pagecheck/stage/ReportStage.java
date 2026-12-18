@@ -34,9 +34,8 @@ public class ReportStage {
 
     public void run() throws IOException {
         Map<String, List<Path>> filtered = StageFolders.filesByExtension(properties.filterDir(), "filter");
-        filtered.remove("pdf");
         if (filtered.isEmpty()) {
-            throw new StageException("PDF 를 뺀 대상 파일이 없습니다: " + properties.filterDir());
+            throw new StageException("대상 파일이 없습니다: " + properties.filterDir());
         }
         Map<String, List<PageCountRow>> rowsByExtension = new TreeMap<>();
         int counted = 0;
